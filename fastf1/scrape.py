@@ -95,7 +95,7 @@ def download_session(year: int, gp: str | int, identifier: str):
 def download_year(year: int):
 
     # get events
-    events = fastf1.get_event_schedule(2021, include_testing=False)
+    events = fastf1.get_event_schedule(year, include_testing=False)
 
     for _, event in events.iterrows():
         print("Year: " + str(year) + " GP: " + event["EventName"] + " Identifier: R")
