@@ -1,0 +1,18 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: hdfs-ingest
+spec:
+  backoffLimit: 1
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: ingest
+          image: hdfs-ingest:latest
+          imagePullPolicy: IfNotPresent
+          args:
+            - --hadoop_url
+            - http://namenode:9870
+            - --hadoop_user
+            - root

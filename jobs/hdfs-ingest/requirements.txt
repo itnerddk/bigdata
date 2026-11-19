@@ -1,0 +1,4 @@
+click
+hdfs
+requests
+beautifulsoup4
