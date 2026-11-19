@@ -15,9 +15,10 @@ def hdfs_write(client, stream, path, overwrite: bool = True):
 
 @click.command()
 @click.option("--url", type=str, default="https://f1-data.vm1.itnerd.net/")
+@click.option("--directory", type=str, default="races/")
 @click.option("--hadoop_url", type=str, default="http://localhost:9870")
 @click.option("--hadoop_user", type=str, default="hadoop")
-def main(url, hadoop_url, hadoop_user):
+def main(url, directory, hadoop_url, hadoop_user):
     browser = HttpFileBrowser(url)
     client = InsecureClient(hadoop_url, hadoop_user)
 
@@ -27,16 +28,30 @@ def main(url, hadoop_url, hadoop_user):
 
             hdfs_write(
                 client,
-                browser.stream((*path, "weather.csv")),
-                Path(f"weathers/{'/'.join(map(str, path))}/weather.csv"),
+                browser.stream((*path, "meta.json")),
+                Path(f"{directory}/{year}/{prix}/meta.json"),
             )
 
-            racer_path = (year, prix, "r/", "car_data/")
-            for racer in browser.ls(racer_path):
+            hdfs_write(
+                client,
+                browser.stream((*path, "weather.csv")),
+                Path(f"{directory}/{year}/{prix}/weather.csv"),
+            )
+
+            car_data = (year, prix, "r/", "car_data/")
+            for racer in browser.ls(*car_data):
                 hdfs_write(
                     client,
-                    browser.stream((*racer_path, f"{racer}.csv")),
-                    Path(f"racers/{'/'.join(map(str, racer_path))}/{racer}.csv"),
+                    browser.stream((*car_data, racer)),
+                    Path(f"{directory}/{year}/{prix}/car_data/{racer}"),
+                )
+
+            pos_data = (year, prix, "r/", "pos_data/")
+            for racer in browser.ls(*pos_data):
+                hdfs_write(
+                    client,
+                    browser.stream((*pos_data, racer)),
+                    Path(f"{directory}/{year}/{prix}/pos_data/{racer}"),
                 )
 
 

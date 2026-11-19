@@ -8,30 +8,25 @@ from bs4 import BeautifulSoup
 
 class HttpFileBrowser:
     def __init__(self, url):
-        # base url must always have / at the end
         self.base_url = url.rstrip("/") + "/"
-        self.directory = []
+        self.directory: list[str] = []
 
     def url(self, path):
-        return self.base_url + "/".join(part.lstrip("/") for part in path)
+        return self.base_url + "".join(path)
 
-    def ls(self, *path, exclude_href = ("../", "/"), exclude = ()) -> Generator[str]:
+    def ls(self, *path, exclude_href = ("../", "/"), exclude_html = ("Parent Directory"), exclude = ()) -> Generator[str]:
         response = requests.get(self.url(path or self.directory))
         response.raise_for_status()
 
         soup = BeautifulSoup(response.text, "html.parser")
         for link in soup.select("a"):
-            href = link.get("href")
+            href = unquote(link.get("href"))
+            html = link.decode_contents().strip(" ")
 
-            if href in exclude_href:
+            if href in exclude_href or href in exclude or html in exclude_html:
                 continue
 
-            entry = unquote(href)
-
-            if entry in exclude:
-                continue
-
-            yield entry
+            yield href
 
     def download(self, path: tuple, destination: Path, chunk_size: int = 8192):
         destination.parent.mkdir(parents=True, exist_ok=True)
