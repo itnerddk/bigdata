@@ -1,0 +1,4 @@
+# Spark jobs. The apache/spark:3.5.3 image has Python 3.8, these are the last versions that support it.
+numpy==1.24.4
+pandas==2.0.3
+pyarrow==17.0.0
