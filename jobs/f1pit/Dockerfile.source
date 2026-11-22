@@ -1,0 +1,8 @@
+# Emulator, Ingest and topic creation: no Spark needed
+FROM python:3.12-slim
+
+WORKDIR /app
+COPY requirements-source.txt ./
+RUN pip install --no-cache-dir -r requirements-source.txt
+COPY f1pit ./f1pit
+USER nobody
