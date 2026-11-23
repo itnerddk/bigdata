@@ -4,7 +4,8 @@ metadata:
   name: namenode
 spec:
   persistentVolumeClaimRetentionPolicy:
-    whenDeleted: Delete
+    whenDeleted: Retain
+    whenScaled: Retain
   serviceName: "namenode"
   replicas: 1
   selector:
@@ -19,14 +20,37 @@ spec:
         - name: namenode
           image: bde2020/hadoop-namenode:2.0.0-hadoop3.2.1-java8
           ports:
-            - containerPort: 9870
-            - containerPort: 9000
+            - name: web
+              containerPort: 9870
+            - name: rpc
+              containerPort: 9000
           env:
             - name: CLUSTER_NAME
               value: "test"
+            - name: HADOOP_HEAPSIZE_MAX
+              value: "1g"
           envFrom:
             - configMapRef:
                 name: hadoop-config
+          resources:
+            requests:
+              cpu: 250m
+              memory: 1Gi
+            limits:
+              cpu: "1"
+              memory: 2Gi
+          readinessProbe:
+            httpGet:
+              path: /
+              port: web
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: rpc
+            initialDelaySeconds: 60
+            periodSeconds: 20
+            failureThreshold: 6
           volumeMounts:
             - name: hadoop-namenode-storage
               mountPath: /hadoop/dfs/name
@@ -37,13 +61,16 @@ spec:
         accessModes: ["ReadWriteOnce"]
         resources:
           requests:
-            storage: 1Gi
+            storage: 5Gi
 ---
+# Headless: gives the pod a stable DNS name (namenode-0.namenode), needed later for NameNode HA.
+# "namenode" itself resolves to the pod IP once it is ready.
 apiVersion: v1
 kind: Service
 metadata:
   name: namenode
 spec:
+  clusterIP: None
   selector:
     app: namenode
   ports:

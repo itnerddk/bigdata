@@ -4,7 +4,8 @@ metadata:
   name: datanode
 spec:
   persistentVolumeClaimRetentionPolicy:
-    whenDeleted: Delete
+    whenDeleted: Retain
+    whenScaled: Retain
   serviceName: "datanode"
   replicas: 3
   selector:
@@ -15,17 +16,54 @@ spec:
       labels:
         app: datanode
     spec:
+      # Spread DataNodes over k8s nodes, so one machine failing can't take all replicas of a block.
+      # "preferred", not "required": the cluster currently has a single node.
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app: datanode
       containers:
         - name: datanode
           image: bde2020/hadoop-datanode:2.0.0-hadoop3.2.1-java8
           ports:
-            - containerPort: 9864
+            - name: web
+              containerPort: 9864
+            - name: data
+              containerPort: 9866
+            - name: ipc
+              containerPort: 9867
           env:
             - name: SERVICE_PRECONDITION
               value: "namenode:9870"
+            - name: HADOOP_HEAPSIZE_MAX
+              value: "1g"
           envFrom:
             - configMapRef:
                 name: hadoop-config
+          resources:
+            requests:
+              cpu: 250m
+              memory: 1Gi
+            limits:
+              cpu: "1"
+              memory: 2Gi
+          readinessProbe:
+            httpGet:
+              path: /
+              port: web
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: data
+            initialDelaySeconds: 60
+            periodSeconds: 20
+            failureThreshold: 6
           volumeMounts:
             - name: hadoop-datanode-storage
               mountPath: /hadoop/dfs/data
@@ -36,17 +74,28 @@ spec:
         accessModes: ["ReadWriteOnce"]
         resources:
           requests:
-            storage: 1Gi
+            storage: 100Gi
 ---
+# Headless: stable per-pod DNS names (datanode-0.datanode, ...). Clients talk to DataNodes
+# directly at the address the NameNode hands out, not through this Service.
 apiVersion: v1
 kind: Service
 metadata:
   name: datanode
 spec:
+  clusterIP: None
   selector:
     app: datanode
   ports:
-    - name: datanode
+    - name: web
       protocol: TCP
       port: 9864
       targetPort: 9864
+    - name: data
+      protocol: TCP
+      port: 9866
+      targetPort: 9866
+    - name: ipc
+      protocol: TCP
+      port: 9867
+      targetPort: 9867

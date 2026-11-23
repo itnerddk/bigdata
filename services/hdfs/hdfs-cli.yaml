@@ -18,7 +18,7 @@ metadata:
   name: hdfs-cli
 spec:
   containers:
-    - image: apache/hadoop:3
+    - image: apache/hadoop:3.4.1
       name: hadoop
       env:
         - name: HADOOP_USER_NAME
@@ -33,7 +33,7 @@ spec:
           mountPath: /opt/hadoop/etc/hadoop
   initContainers:
     - name: init-config
-      image: apache/hadoop:3
+      image: apache/hadoop:3.4.1
       # First copy the default config files to the /config directory, then copy the config map files to the /config directory and overwrite the default config files
       command: ["sh", "-c", "cp -rT /opt/hadoop/etc/hadoop /config && cp -rT /hdfs-config /config"]
       volumeMounts:
