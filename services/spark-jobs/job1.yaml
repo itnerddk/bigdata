@@ -1,0 +1,114 @@
+# Stream job 1 (Architecture.md 4.6): car + pos + laps -> per-lap car telemetry.
+# The high-volume, stateful path: state per (replay, driver), at most ~10 MB per race, spread
+# over 6 shuffle partitions. Apply with `kubectl apply -k services/spark-jobs`.
+apiVersion: v1
+kind: Service
+metadata:
+  name: f1-job1-driver
+  labels:
+    app: f1-job1
+spec:
+  clusterIP: None  # headless: the executors reach the driver pod by this name
+  publishNotReadyAddresses: true
+  selector:
+    app: f1-job1
+  ports:
+    - name: driver
+      port: 7078
+    - name: blockmanager
+      port: 7079
+    - name: ui
+      port: 4040
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: f1-job1
+  labels:
+    app: f1-job1
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate  # two drivers on one checkpoint would corrupt it: stop the old one first
+  selector:
+    matchLabels:
+      app: f1-job1
+  template:
+    metadata:
+      labels:
+        app: f1-job1
+    spec:
+      serviceAccountName: f1pit-spark
+      enableServiceLinks: false  # k8s would inject SPARK_*/KAFKA_* variables
+      containers:
+        - name: driver
+          image: f1pit
+          workingDir: /tmp
+          command: [/opt/spark/bin/spark-submit]
+          args:
+            - --driver-memory
+            - 1g
+            - --conf
+            - spark.kubernetes.namespace=$(POD_NAMESPACE)
+            - --conf
+            - spark.kubernetes.container.image=$(F1PIT_IMAGE)
+            # the driver owns its executors: they are deleted with its pod
+            - --conf
+            - spark.kubernetes.driver.pod.name=$(POD_NAME)
+            - --conf
+            - spark.driver.host=f1-job1-driver.$(POD_NAMESPACE).svc
+            - --conf
+            - spark.executor.instances=3
+            - --conf
+            - spark.executor.cores=2
+            - --conf
+            - spark.executor.memory=3g
+            - /opt/f1pit/f1pit/stream/job1_telemetry.py
+            - --bootstrap
+            - $(KAFKA_BOOTSTRAP)
+            - --registry
+            - $(SCHEMA_REGISTRY)
+            - --checkpoint
+            - $(HDFS)/checkpoints/job1
+            # fixed by the first checkpoint: changing it needs a new checkpoint
+            - --shuffle-partitions
+            - "6"
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: SPARK_CONF_DIR
+              value: /etc/spark
+            - name: HADOOP_USER_NAME
+              value: root
+            - name: HOME
+              value: /tmp
+          envFrom:
+            - configMapRef:
+                name: f1pit-endpoints
+          ports:
+            - name: driver
+              containerPort: 7078
+            - name: blockmanager
+              containerPort: 7079
+            - name: ui
+              containerPort: 4040
+          resources:
+            requests:
+              cpu: "1"
+              memory: 2Gi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+          volumeMounts:
+            - name: spark-defaults
+              mountPath: /etc/spark
+      volumes:
+        - name: spark-defaults
+          configMap:
+            name: spark-defaults

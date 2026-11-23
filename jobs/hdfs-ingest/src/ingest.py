@@ -40,7 +40,12 @@ def wrong_session(meta: bytes, year: str, prix: str) -> str | None:
 @click.option("--directory", type=str, default="races/")
 @click.option("--hadoop_url", type=str, default="http://localhost:9870")
 @click.option("--hadoop_user", type=str, default="hadoop")
-def main(url, directory, hadoop_url, hadoop_user):
+@click.option(
+    "--telemetry/--no-telemetry",
+    default=True,
+    help="also copy car_data/ and pos_data/ (~16 GB in total; the models only need timing)",
+)
+def main(url, directory, hadoop_url, hadoop_user, telemetry):
     browser = HttpFileBrowser(url)
     client = InsecureClient(hadoop_url, hadoop_user)
 
@@ -53,6 +58,14 @@ def main(url, directory, hadoop_url, hadoop_user):
             path = (year, prix, "r/")
             target = PurePosixPath(directory, year, prix)
 
+            # meta.json is written last, so a race that has it is complete: an interrupted run
+            # continues where it stopped. With telemetry wanted, the race must also have it.
+            done = client.status(str(target / "meta.json"), strict=False)
+            if done and (not telemetry or client.status(str(target / "pos_data"), strict=False)):
+                continue
+            if done:  # copied before without telemetry: incomplete until meta.json is rewritten
+                client.delete(str(target / "meta.json"))
+
             meta = b"".join(browser.stream((*path, "meta.json")))
 
             if reason := wrong_session(meta, year.rstrip("/"), prix.rstrip("/")):
@@ -62,7 +75,7 @@ def main(url, directory, hadoop_url, hadoop_user):
             for name in SESSION_FILES:
                 hdfs_write(client, browser.stream((*path, name)), str(target / name))
 
-            for folder in TELEMETRY_DIRS:
+            for folder in TELEMETRY_DIRS if telemetry else ():
                 for racer in browser.ls(*path, folder):
                     hdfs_write(
                         client,

@@ -1,0 +1,22 @@
+# Stream jobs 0-2 in Spark's Kubernetes mode (Architecture.md 4.12). Apply the whole folder:
+#
+#   kubectl apply -k services/spark-jobs
+#
+# Each job's driver is a Deployment (client mode) and starts its own executor pods. The batch
+# pipeline (standardize, curate, train) is in ./batch.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: bd-gr-01
+
+resources:
+  - common
+  - job0.yaml
+  - job1.yaml
+  - job2.yaml
+
+# The drivers' image; F1PIT_IMAGE in common/kustomization.yaml is the executors'. Keep them equal.
+# Pushed with services/registry/push.sh.
+images:
+  - name: f1pit
+    newName: localhost:32500/f1pit
+    newTag: "0.1.0"

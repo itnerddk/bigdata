@@ -92,6 +92,7 @@ flowchart LR
 | Architecture pattern | **Data lake zones + event streaming** | Kappa/Lambda aren't covered in the course. The zones (Lecture 2) and the Avro→Kafka→Parquet handoff (Lectures 2–3) are, and they describe the same split between batch and stream |
 | Serving database | **Cassandra** | See section 4.8 |
 | Processing | **Spark** (SQL, Structured Streaming, MLlib) | One engine for batch and stream; satisfies the "≥ 2 Spark frameworks" requirement with three |
+| Deployment | **Kubernetes, with Spark in its native Kubernetes mode** (Decided) | Kubernetes restarts a crashed PySpark driver, which Spark standalone can't; there is no Spark master to make HA (see 4.12) |
 
 ## 3. Data flow, step by step
 
@@ -283,6 +284,29 @@ Common conventions:
 - **Why both Kafka and the database:** Kafka gives the live push with no polling; Cassandra gives state to a client that connects mid-race.
 - **Costs:** not HA (allowed by the spec).
 
+### 4.12 Deployment: Kubernetes (Decided)
+- **What:** everything runs on the course's Kubernetes cluster (microk8s, namespace `bd-gr-01`).
+  - *Stateful services* (HDFS, JournalNodes, ZooKeeper, Kafka, Cassandra, Postgres): StatefulSets with a headless Service (stable per-pod DNS names) and a volume per pod, kept when the StatefulSet is deleted.
+  - *Stateless services* (Schema Registry, Kafka Connect workers, Hive metastore, dashboard): Deployments.
+  - *Runs to completion* (topic creation, the batch jobs, one replay of emulator + Ingest): Jobs.
+- **Spark runs in its native Kubernetes mode** (`--master k8s://https://kubernetes.default.svc`), not as a standalone master and workers:
+  - Each stream job's driver is a Deployment with one replica, in client mode. The driver asks the Kubernetes API for its executor pods, which run the same `f1pit` image. A headless Service per driver gives executors a stable address to reach it (`spark.driver.host`).
+  - The executors are owned by the driver pod (`spark.kubernetes.driver.pod.name`), so when the driver pod is deleted Kubernetes deletes its executors too. When only the driver process crashes, Kubernetes restarts it in the same pod; the old executors lose their driver and exit, and the new driver starts fresh ones.
+  - Batch jobs run the same way, as Jobs.
+  - Manifests: `services/spark-jobs/` (stream jobs 0–2, the driver's account and role).
+  - A ServiceAccount, Role and RoleBinding let the driver create and delete pods, Services and ConfigMaps in the namespace. Checked: the namespace's service account may create all three, plus roles and rolebindings.
+- **Why Kubernetes:**
+  - Restarting the driver: standalone can't restart a Python driver (`--deploy-mode cluster --supervise` doesn't support Python), so a crashed stream job would stay down. A Deployment is restarted by Kubernetes, and the job resumes from its HDFS checkpoint (section 5).
+  - No master to make HA: Kubernetes schedules the executors, so the standalone master and its ZooKeeper standby aren't needed. ZooKeeper is then only used for NameNode failover.
+  - Each job gets the executors it asks for (`spark.executor.instances`, cores, memory). In standalone the first application takes every free core unless each job sets `spark.cores.max`.
+  - Drivers and executors share one image, so the Kafka, Avro and Cassandra connectors and the Python packages always match.
+  - The course exercises and the university cluster use Kubernetes. On plain VMs we would handle restarts, placement and networking ourselves.
+- **What it costs:**
+  - The cluster has one node, so "survives the loss of a node" can only be shown as a pod being lost (delete a pod; nothing is lost). Losing the machine or its disk loses everything. The report has to say so.
+  - Executor pods are started per application, which adds a few seconds when a job starts, and again after a driver restart.
+  - A headless Service per driver, and permissions (the Role) for the driver to create pods.
+  - No data locality: executors and DataNodes are different pods, so every HDFS read goes over the network. The report shouldn't claim locality.
+
 ## 5. High availability: where the single points of failure are
 
 | Component | Failure | What happens | Tactic (Bass et al.) |
@@ -291,8 +315,8 @@ Common conventions:
 | HDFS NameNode | active down | Standby takes over via ZooKeeper failover; JournalNodes hold the edit log | Redundant spare, state resync |
 | HDFS DataNode | 1 down | Blocks read from the other 2 replicas, re-replicated | Redundant spare, repair |
 | Spark executor | down | Lost partitions recomputed from lineage | Rollback / retry |
-| **Spark driver** | down | **Job is gone** (Lecture 4). Mitigation: each stream job's driver runs as a Kubernetes Deployment (client mode against the Spark master), so Kubernetes restarts it, on another node if needed. The restarted job reads the offsets and state from its checkpoint on HDFS and re-reads those offsets from Kafka. Spark's own restart (`--deploy-mode cluster --supervise`) isn't available: standalone mode doesn't support cluster mode for Python applications. Tested: SIGKILL of jobs 1 and 2 mid-race, restart, identical output | Escalating restart, state resync |
-| Spark master (standalone) | down | Standby master via ZooKeeper | Redundant spare |
+| **Spark driver** | down | **Job is gone** (Lecture 4). Mitigation: each stream job's driver runs as a Kubernetes Deployment (client mode, Spark's Kubernetes mode, see 4.12), so Kubernetes restarts it, on another node if needed. The old executors exit without their driver, and the new driver starts new ones. The restarted job reads the offsets and state from its checkpoint on HDFS and re-reads those offsets from Kafka. Spark's own restart (`--deploy-mode cluster --supervise`) isn't an option: it only exists in standalone mode, and not for Python applications. Tested: SIGKILL of jobs 1 and 2 mid-race, restart, identical output | Escalating restart, state resync |
+| Spark master | — | None: in Spark's Kubernetes mode the Kubernetes control plane schedules executors (4.12) | — |
 | Hive metastore | service or database down | Batch jobs can't resolve table names; stream jobs are unaffected. Mitigation: two stateless metastore instances, Postgres with a standby replica | Redundant spare |
 | Cassandra node | 1 of 3 down | QUORUM (2 of 3) still met; no failover needed | Redundant spare, voting |
 | Emulator, Ingest / UI | down | Restart manually; outside HA scope per spec | — |
@@ -322,4 +346,4 @@ Measured on one machine, everything in Docker, one race at 10x, lap end → reco
 ## 8. Open decisions
 1. ~~Telemetry → lap mapping~~ **Decided:** per-driver state (4.6).
 2. ~~Whether job 2 waits for telemetry features~~ **Decided:** recommend first, refine later (4.7).
-3. Deployment: Kubernetes (used in course exercises; uni cluster available) vs. Spark standalone + VMs. Postponed until the design is settled.
+3. ~~Deployment: Kubernetes vs. Spark standalone + VMs~~ **Decided:** Kubernetes, with Spark in its native Kubernetes mode (4.12).

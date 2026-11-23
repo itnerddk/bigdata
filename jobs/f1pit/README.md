@@ -47,3 +47,7 @@ tools/local_stack.sh down
 ```
 
 Training needs races from the training, validation and test seasons (`config.py`). A replay needs a race with `car_data/` and `pos_data/`.
+
+## Run it on the cluster
+
+Stream jobs 0–2: `services/spark-jobs/` at the repo root (Spark's Kubernetes mode; see its README for the image and what must run first).

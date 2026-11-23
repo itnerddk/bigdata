@@ -2,6 +2,42 @@
 
 Newest first. Each decision says what it gives and what it costs.
 
+## 2026-11-23 (afternoon): registry, Kafka/Cassandra manifests, races in HDFS; blocked by the node's disk
+
+### Done on the cluster
+- **Image registry** in our namespace (`services/registry`), NodePort 32500, password for push and pull. Pods pull `localhost:32500/<image>` with the `registry-pull` Secret; `setup.sh` makes the password, which is only stored in the cluster.
+  - Why not GHCR: the GitHub token on the dev machine can't push packages, and a pull secret would have meant a personal GitHub token stored in the namespace.
+  - Tested: a pod pulled from it with the secret (containerd accepts plain HTTP for localhost). Pushed `f1pit`, `f1pit-source`, `hdfs-ingest` 0.1.0.
+- **Races in HDFS:** `jobs/hdfs-ingest` ran as a Job (now with `--no-telemetry`, and skipping races already copied): 117 folders, 770 files, 43 MB in `/races/<year>/<event>/`. It replaced a Job of the same name that had been stuck in `ImagePullBackOff` for 23 minutes, because the image `hdfs-ingest:latest` was in no registry.
+
+### Written, not running
+- `services/kafka/`: 3 KRaft brokers (each also a controller, `Parallel` start for the quorum), RF 3 / min ISR 2, auto topic creation off; Schema Registry; topics Job (`f1pit.topics`).
+- `services/cassandra/`: 3 nodes joining one at a time, seed `cassandra-0`, `nodetool drain` on stop; schema Job from `jobs/f1pit/cassandra/schema.cql`.
+- `services/spark-jobs/batch/`: standardize → curate → train v1 as one Job, Spark's Kubernetes mode (4 executors × 2 cores × 4 GB).
+- `services/deploy.sh`: all steps in order, each waits until done.
+- All validated with a server-side dry run.
+- **Fixed in the stream-job manifests:** a fixed executor name prefix would have stopped a restarted driver from creating executors (the old `Error` pods keep the names). Spark's default prefix has a per-run ID.
+
+### Blocked: the node's root disk is full
+- Since 12:02 UTC the node has the `disk-pressure` taint: 1.1 GB free of 210 GB. Kafka's 3 pods were evicted; nothing new can be scheduled. Our pulls (~1.6 GB of images) probably tipped it, but the disk was already at ~99%: 52 GB images, 15 GB in the `observability` namespace, most of the rest outside any pod.
+- Kafka and the Schema Registry are scaled to 0 (PVCs kept) so they don't keep adding to it.
+- Needs a cluster admin: prune unused images, rotate logs. The images still to pull need ~2 GB more (Cassandra, Kafka, the Schema Registry, the f1pit layers on top of `apache/spark`).
+- After that: `services/deploy.sh data && services/deploy.sh train`.
+
+## 2026-11-23 (later): deployment decided, `.gitignore`
+
+- **Kubernetes, with Spark in its native Kubernetes mode** (your decision, open decision 8.3; Architecture.md 4.12). Each stream job's driver is a Deployment in client mode and starts its own executor pods; batch jobs run as Jobs.
+  - Gives: Kubernetes restarts a crashed driver, which standalone can't do for Python; no Spark master to make HA, so ZooKeeper is only needed for NameNode failover; each job gets exactly the executors it asks for.
+  - Costs: a headless Service per driver and a Role that lets drivers create pods; executor start-up time after each restart; the one-node cluster can only show pod failover, not machine failover.
+  - Checked: the namespace's service account may create pods, Services, ConfigMaps, roles and rolebindings.
+  - `services/spark/spark.yaml` (standalone master + 4 workers, still running on the cluster) is to be replaced.
+- **Root `.gitignore`:** the cluster kubeconfig (`*kubeconfig*.yaml`) and `__pycache__/` can no longer be committed by accident.
+- **Manifests for stream jobs 0–2:** `services/spark-jobs/` (see its README), applied with `kubectl apply -k services/spark-jobs`.
+  - Each driver is a Deployment (`strategy: Recreate`, so two drivers never share a checkpoint) with a headless Service the executors connect back to. Shared Spark settings are in `spark-defaults.conf`; service addresses and the image are in `kustomization.yaml`.
+  - Sizing: job 0 3 executors × 2 cores; job 1 3 × 2 cores, 3 GB; job 2 2 × 1 core (2 shuffle partitions, as measured locally). The node has 256 cores and 1 TB, 17% requested.
+  - Verified: a server-side dry run on the cluster accepts all objects (nothing created). Not run yet: the image isn't pushed (planned `ghcr.io/itnerddk/f1pit:0.1.0`), and Kafka, the Schema Registry and Cassandra have no manifests.
+  - Not yet covered: the batch jobs as Kubernetes Jobs, emulator/Ingest, dashboard.
+
 ## 2026-11-23: telemetry ablation, Cassandra, dashboard
 
 ### Telemetry ablation (all 110 races, 162 M telemetry rows)

@@ -4,6 +4,8 @@ Files that already exist are kept, so an interrupted run can simply be started a
 
     python3 -I jobs/f1pit/tools/fetch_races.py jobs/f1pit/.data/raw              # timing only, 44 MB
     python3 -I jobs/f1pit/tools/fetch_races.py jobs/f1pit/.data/raw --telemetry  # + car/pos, ~16 GB
+    python3 -I jobs/f1pit/tools/fetch_races.py jobs/f1pit/.data/raw --telemetry \
+        --only 2024/são_paulo_grand_prix                                         # one race to replay
 """
 import argparse
 import re
@@ -73,12 +75,15 @@ def main():
     parser.add_argument("out")
     parser.add_argument("--telemetry", action="store_true")
     parser.add_argument("--parallel", type=int, default=4)
+    parser.add_argument("--only", action="append", metavar="YEAR/EVENT", help="only these races")
     args = parser.parse_args()
 
     failed = []
     with ThreadPoolExecutor(args.parallel) as pool:
         for year_href, year in children("", True):
             for event_href, event in children(year_href, True):
+                if args.only and f"{year}/{event}" not in args.only:
+                    continue
                 local = Path(args.out, year, event, "r")
                 jobs = [
                     pool.submit(download, source, local / name)

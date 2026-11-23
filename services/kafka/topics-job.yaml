@@ -1,0 +1,26 @@
+# Creates the topics with the partition counts from Architecture.md 4.2 (f1pit/topics.py),
+# replication factor 3. Topics that exist are left as they are, so it is safe to run again:
+#   kubectl delete job kafka-topics --ignore-not-found && kubectl apply -f services/kafka/topics-job.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kafka-topics
+spec:
+  backoffLimit: 10  # retries while the brokers are still starting
+  ttlSecondsAfterFinished: 86400
+  template:
+    spec:
+      restartPolicy: OnFailure
+      enableServiceLinks: false
+      imagePullSecrets:
+        - name: registry-pull
+      containers:
+        - name: topics
+          image: localhost:32500/f1pit-source:0.1.0
+          command: [python, -m, f1pit.topics, --bootstrap, "kafka:9092", --replication, "3"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 256Mi

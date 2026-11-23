@@ -1,0 +1,106 @@
+# Standardize, curate and train, one after the other, each a Spark application in client mode
+# whose driver runs in this Job's pod and starts its own executor pods.
+#   standardize: /races (Raw) -> /lake/standardized, rejected rows -> /lake/quarantine
+#   curate:      -> /lake/curated (lap features, pit loss per track, stint baseline)
+#   train:       -> /lake/models/$MODEL_VERSION; refuses to overwrite an existing version
+# Standardize and curate overwrite their output, so running the Job again is safe; give train a
+# new MODEL_VERSION. The metrics are printed at the end of the log ("REPORT").
+apiVersion: v1
+kind: Service
+metadata:
+  name: f1-batch-driver
+  labels:
+    app: f1-batch
+spec:
+  clusterIP: None  # headless: the executors reach the driver pod by this name
+  publishNotReadyAddresses: true
+  selector:
+    app: f1-batch
+  ports:
+    - name: driver
+      port: 7078
+    - name: blockmanager
+      port: 7079
+    - name: ui
+      port: 4040
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: f1-batch
+  labels:
+    app: f1-batch
+spec:
+  backoffLimit: 0  # a failure needs a look first (and train refuses an existing version)
+  template:
+    metadata:
+      labels:
+        app: f1-batch
+    spec:
+      restartPolicy: Never
+      serviceAccountName: f1pit-spark
+      enableServiceLinks: false
+      containers:
+        - name: driver
+          image: f1pit
+          workingDir: /tmp
+          command: [bash, -c]
+          args:
+            - |
+              set -euo pipefail
+              submit() {  # submit <script> args...
+                /opt/spark/bin/spark-submit --driver-memory 4g \
+                  --conf spark.kubernetes.namespace="$POD_NAMESPACE" \
+                  --conf spark.kubernetes.container.image="$F1PIT_IMAGE" \
+                  --conf spark.kubernetes.driver.pod.name="$POD_NAME" \
+                  --conf spark.driver.host="f1-batch-driver.$POD_NAMESPACE.svc" \
+                  --conf spark.executor.instances=4 \
+                  --conf spark.executor.cores=2 \
+                  --conf spark.executor.memory=4g \
+                  "$@"
+              }
+              submit /opt/f1pit/f1pit/batch/standardize.py \
+                --raw "$HDFS/races" --lake "$HDFS/lake" --layout '*/*'
+              submit /opt/f1pit/f1pit/batch/curate.py --lake "$HDFS/lake"
+              submit /opt/f1pit/f1pit/batch/train.py --lake "$HDFS/lake" --version "$MODEL_VERSION"
+          env:
+            - name: MODEL_VERSION
+              value: v1
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: SPARK_CONF_DIR
+              value: /etc/spark
+            - name: HADOOP_USER_NAME
+              value: root
+            - name: HOME
+              value: /tmp
+          envFrom:
+            - configMapRef:
+                name: f1pit-endpoints
+          ports:
+            - name: driver
+              containerPort: 7078
+            - name: blockmanager
+              containerPort: 7079
+            - name: ui
+              containerPort: 4040
+          resources:
+            requests:
+              cpu: "1"
+              memory: 6Gi
+            limits:
+              cpu: "4"
+              memory: 6Gi
+          volumeMounts:
+            - name: spark-defaults
+              mountPath: /etc/spark
+      volumes:
+        - name: spark-defaults
+          configMap:
+            name: spark-defaults

@@ -1,0 +1,120 @@
+# Stream job 2 (Architecture.md 4.7): race state -> recommendations and alerts, plus the two
+# Cassandra queries (4.8). State per race, so little parallelism is needed: 2 shuffle
+# partitions on 2 single-core executors, as measured locally (median 1.2 s). The driver loads the
+# MLlib models, hence its larger heap. Apply with `kubectl apply -k services/spark-jobs`.
+apiVersion: v1
+kind: Service
+metadata:
+  name: f1-job2-driver
+  labels:
+    app: f1-job2
+spec:
+  clusterIP: None  # headless: the executors reach the driver pod by this name
+  publishNotReadyAddresses: true
+  selector:
+    app: f1-job2
+  ports:
+    - name: driver
+      port: 7078
+    - name: blockmanager
+      port: 7079
+    - name: ui
+      port: 4040
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: f1-job2
+  labels:
+    app: f1-job2
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate  # two drivers on one checkpoint would corrupt it: stop the old one first
+  selector:
+    matchLabels:
+      app: f1-job2
+  template:
+    metadata:
+      labels:
+        app: f1-job2
+    spec:
+      serviceAccountName: f1pit-spark
+      enableServiceLinks: false  # k8s would inject SPARK_*/KAFKA_* variables
+      containers:
+        - name: driver
+          image: f1pit
+          workingDir: /tmp
+          command: [/opt/spark/bin/spark-submit]
+          args:
+            - --driver-memory
+            - 2g
+            - --conf
+            - spark.kubernetes.namespace=$(POD_NAMESPACE)
+            - --conf
+            - spark.kubernetes.container.image=$(F1PIT_IMAGE)
+            # the driver owns its executors: they are deleted with its pod
+            - --conf
+            - spark.kubernetes.driver.pod.name=$(POD_NAME)
+            - --conf
+            - spark.driver.host=f1-job2-driver.$(POD_NAMESPACE).svc
+            - --conf
+            - spark.executor.instances=2
+            - --conf
+            - spark.executor.cores=1
+            - --conf
+            - spark.executor.memory=2g
+            - /opt/f1pit/f1pit/stream/job2_recommend.py
+            - --bootstrap
+            - $(KAFKA_BOOTSTRAP)
+            - --registry
+            - $(SCHEMA_REGISTRY)
+            - --checkpoint
+            - $(HDFS)/checkpoints/job2
+            # fixed by the first checkpoint: changing it needs a new checkpoint
+            - --shuffle-partitions
+            - "2"
+            # trained by batch/train.py; a new version is a new folder
+            - --model
+            - $(HDFS)/lake/models/v1
+            - --cassandra
+            - $(CASSANDRA)
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: SPARK_CONF_DIR
+              value: /etc/spark
+            - name: HADOOP_USER_NAME
+              value: root
+            - name: HOME
+              value: /tmp
+          envFrom:
+            - configMapRef:
+                name: f1pit-endpoints
+          ports:
+            - name: driver
+              containerPort: 7078
+            - name: blockmanager
+              containerPort: 7079
+            - name: ui
+              containerPort: 4040
+          resources:
+            requests:
+              cpu: "1"
+              memory: 3Gi
+            limits:
+              cpu: "2"
+              memory: 3Gi
+          volumeMounts:
+            - name: spark-defaults
+              mountPath: /etc/spark
+      volumes:
+        - name: spark-defaults
+          configMap:
+            name: spark-defaults

@@ -1,18 +1,34 @@
+# Copies every race from the group's data server into HDFS at /races/<year>/<event>/ (the Raw
+# zone). Races already copied are skipped, so an interrupted run can be started again:
+#   kubectl delete job hdfs-ingest --ignore-not-found && kubectl apply -f jobs/hdfs-ingest/spec.yaml
+# Timing only (~44 MB). Change --no-telemetry to --telemetry for car/pos data too (~16 GB).
 apiVersion: batch/v1
 kind: Job
 metadata:
   name: hdfs-ingest
 spec:
-  backoffLimit: 1
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 86400
   template:
     spec:
       restartPolicy: Never
+      enableServiceLinks: false
+      imagePullSecrets:
+        - name: registry-pull
       containers:
         - name: ingest
-          image: hdfs-ingest:latest
-          imagePullPolicy: IfNotPresent
+          image: localhost:32500/hdfs-ingest:0.1.0
           args:
             - --hadoop_url
             - http://namenode:9870
             - --hadoop_user
             - root
+            - --directory
+            - /races
+            - --no-telemetry
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
