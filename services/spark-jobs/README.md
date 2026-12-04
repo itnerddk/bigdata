@@ -16,7 +16,10 @@ docker build -t f1pit:0.1.0 jobs/f1pit && services/registry/push.sh f1pit:0.1.0
 kubectl delete job f1-batch --ignore-not-found && kubectl apply -k services/spark-jobs/batch
 kubectl logs -f job/f1-batch                               # ends with the model REPORT
 kubectl apply -k services/spark-jobs                       # stream jobs
+services/replay/replay.sh <race session folder> 10         # one replay at 10x (emulator | Ingest)
 ```
+
+The replay copies the race folder from your machine into its pod, because the races in HDFS have no telemetry. Get one with `jobs/f1pit/tools/fetch_races.py --telemetry`.
 
 ## What must exist first
 

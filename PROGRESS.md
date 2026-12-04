@@ -2,6 +2,47 @@
 
 Newest first. Each decision says what it gives and what it costs.
 
+## 2026-12-04: the pipeline runs on the cluster; main merged
+
+- **Merged `origin/main` into `ai`:** Mathias Yde's `services/frontend` (Vite + React + shadcn), `services/backend` (FastAPI WebSocket) and a root `justfile`. No conflicts.
+- **Decided: Mathias Yde's frontend (`services/frontend`) is the dashboard to use.** It replaces the static page in `jobs/dashboard/static/index.html` (Architecture.md 4.11).
+  - **Not finished, so don't deploy it yet:** it's still the Vite starter page, and `services/backend` only sends random sensor readings. `jobs/dashboard`'s backend (Kafka + Cassandra → WebSocket) stays the working one until the frontend is wired to it.
+  - Watch out: the root `justfile`'s `apply` runs `kubectl apply --recursive -f services/`, which would also pick up the frontend's `package.json` and `tsconfig*.json`. Don't use it to deploy until that's changed.
+
+### The pipeline runs on the cluster
+- **Removed the Helm Kafka** (Bitnami chart, installed 2026-11-25, no topics, 24 MB of metadata): it owned the `kafka` Service our manifests also define. Deployed ours instead (`services/deploy.sh data`): 3 KRaft brokers, the Schema Registry, the topics, Cassandra (3 nodes) with its schema. The root disk is no longer full (32 GB free).
+- **Batch on the cluster** (`deploy.sh train`): 109 races standardized (1 quarantined), curated, model v1 trained. Held-out 2025: recall 0.85 at the baseline's precision vs 0.62 for the baseline; area under the precision-recall curve 0.32; the same as on the laptop.
+- **Stream jobs 0–2 running** as Deployments, each with its own executor pods.
+- **Replay on the cluster:** `services/replay/replay.sh` (new: a Job running emulator | Ingest; the race folder is copied in, because HDFS has no telemetry). São Paulo 2024 at 10x from the race start: 1,179,554 messages, 0 failed. Every one of the 1,134 laps got a recommendation; Cassandra holds 1,237 recommendations and 7 alerts (rain ×2, VSC, SC ×2, red flag, pit exit closed).
+- **Latency, lap → recommendation in Kafka (`jobs/f1pit/tools/latency.py`, new): median 2.4–2.7 s, p95 about 4 s. Misses the 2 s target**, which the laptop met (1.2 s). Per micro-batch: job 0 0.66 s, job 2 1.2 s (p90 2.0 s). Explained by the experiment below.
+- **Driver restart mid-race:** applying the fix below restarted all three drivers during the replay. They resumed from their checkpoints and every lap was still recommended; laps during the restart waited about 40 s.
+
+### Job 2 latency experiment: more cores
+- Hypothesis: job 2's two Cassandra store queries run in the same application and read 6 + 3 Kafka partitions every second; the store-recommendations batch alone took 1.3–1.4 s for about 7 rows, so on 2 single-core executors the main query's tasks waited behind it. The laptop's 1.2 s was measured before the store queries existed.
+- Change: job 2's executors 2 × 1 core → 2 × 4 cores (memory overhead 2 GB for the extra Python workers). Then the same replay again (São Paulo 2024, 10x, from the race start).
+
+| Lap → recommendation | 2 × 1 core | 2 × 4 cores |
+|---|---|---|
+| Median | ~2.5 s | 1.71 s |
+| p95 | ~4 s | 2.30 s |
+| Max | 41 s (driver restart), else ~4.9 s | 2.86 s |
+| Within 2 s | 17% | 84% |
+| Job 2 micro-batch, median | 1.19 s | 0.66 s |
+
+- **The median now meets the 2 s target, p95 doesn't** (the laptop had 99% within 2 s). **Decided: close enough for now**; the rest of the design comes first, and the report states both numbers. What's left is two micro-batches in a row: job 0 0.64 s, job 2 0.66 s, plus waiting for each trigger. Job 0 is the next lever (3 executors × 2 cores for 12 partitions).
+- **Reproducible across a crash:** the two replays' 1,237 recommendations are identical, field for field, although the first replay had executors OOMKilled and all three drivers restarted mid-race.
+
+### Fixed
+- **Executors OOMKilled on the 256-core node.** The pods have no CPU limit, so each JVM sized its GC threads (163) and Netty pools for 256 processors; job 2's executors (2 GB heap, 3 GiB limit) reached 2.9 GB resident and were killed every minute or so. Now `-XX:ActiveProcessorCount` (4 for drivers, 2 for executors) and `MALLOC_ARENA_MAX=4` in `spark-defaults.conf`: job 2's executors stay at 1.4–2.0 GB, none lost since. Not set as CPU limits, which would throttle micro-batches.
+- `deploy.sh train` waited for the batch pod before it existed and stopped at once; it now waits for the pod and checks that the Job succeeded.
+
+### Noticed, not changed
+- Stopping Spark applications log `cannot deletecollection` stack traces: the driver's Role lacks that verb, and our namespace account can't grant it (it doesn't hold it). Harmless: finished executors are deleted with their driver's pod.
+- The old standalone Spark (`services/spark/spark.yaml`, master + 4 workers) still runs on the cluster, unused.
+
+### Next
+See TODO.md: NameNode HA, a failover demo on the cluster and the post-race evaluation (FR7) first.
+
 ## 2026-11-23 (afternoon): registry, Kafka/Cassandra manifests, races in HDFS; blocked by the node's disk
 
 ### Done on the cluster

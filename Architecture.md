@@ -335,6 +335,8 @@ Telemetry features from job 1 arrive one micro-batch later than the lap event; j
 
 Measured on one machine, everything in Docker, one race at 10x, lap end → recommendation in Kafka: median 1.2 s, p95 1.7 s, 99% within 2 s. This needed the HDFS client's retry delay on file close lowered from 400 ms to 20 ms, since checkpoints close several files per batch.
 
+Measured on the cluster (2026-12-04), same race and speed, with job 2 also writing to Cassandra: median 1.7 s, p95 2.3 s, 84% within 2 s, every lap recommended. Per micro-batch: job 0 0.64 s, job 2 0.66 s. Job 2 needed 2 executors × 4 cores: its two Cassandra store queries share the executors with the main query, and on 2 single cores the median was 2.5 s.
+
 ## 7. Expected bottlenecks
 - **Telemetry state** in job 1: grows with buffered minutes × cars × concurrent races.
 - **`f1.ingest` and stream job 0:** every event of every race passes through them. Parallel per driver (12 partitions), so they scale with partitions and executors.

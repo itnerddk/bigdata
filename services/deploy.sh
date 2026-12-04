@@ -45,12 +45,17 @@ step() {
   races)
     rerun_job hdfs-ingest -f jobs/hdfs-ingest/spec.yaml ;;
   train)
-    TIMEOUT=7200s rerun_job f1-batch -k services/spark-jobs/batch &
-    waiter=$!
+    kubectl delete job f1-batch --ignore-not-found >/dev/null
+    kubectl apply -k services/spark-jobs/batch
+    until kubectl get pod -l job-name=f1-batch -o name | grep -q .; do sleep 2; done
     kubectl wait --for=condition=ready pod -l job-name=f1-batch --timeout=600s >/dev/null
+    # follows the log until the driver exits
     kubectl logs -f job/f1-batch | grep -E "^(REPORT|standardize|curate|train)|Exception|Error" || true
-    wait $waiter
-    kubectl logs job/f1-batch | sed -n '/^REPORT/,$p' ;;
+    until [ -n "$(kubectl get job f1-batch -o jsonpath='{.status.succeeded}{.status.failed}')" ]; do
+      sleep 2
+    done
+    kubectl logs job/f1-batch | sed -n '/^REPORT/,$p'
+    [ "$(kubectl get job f1-batch -o jsonpath='{.status.succeeded}')" = 1 ] ;;
   stream)
     kubectl apply -k services/spark-jobs
     for job in f1-job0 f1-job1 f1-job2; do kubectl rollout status "deploy/$job" --timeout=600s; done ;;

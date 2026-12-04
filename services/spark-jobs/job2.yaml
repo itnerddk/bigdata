@@ -1,7 +1,9 @@
 # Stream job 2 (Architecture.md 4.7): race state -> recommendations and alerts, plus the two
-# Cassandra queries (4.8). State per race, so little parallelism is needed: 2 shuffle
-# partitions on 2 single-core executors, as measured locally (median 1.2 s). The driver loads the
-# MLlib models, hence its larger heap. Apply with `kubectl apply -k services/spark-jobs`.
+# Cassandra queries (4.8). State per race, so the main query needs little parallelism (2 shuffle
+# partitions), but the two store queries run in the same application and read 6 + 3 Kafka
+# partitions every second. With 2 single-core executors their tasks kept the main query waiting:
+# median 2.5 s lap -> recommendation on the cluster; with 2 x 4 cores 1.7 s (2026-12-04). The
+# driver loads the MLlib models, hence its larger heap. Apply with `kubectl apply -k services/spark-jobs`.
 apiVersion: v1
 kind: Service
 metadata:
@@ -61,9 +63,11 @@ spec:
             - --conf
             - spark.executor.instances=2
             - --conf
-            - spark.executor.cores=1
+            - spark.executor.cores=4
             - --conf
             - spark.executor.memory=2g
+            - --conf
+            - spark.executor.memoryOverhead=2g
             - /opt/f1pit/f1pit/stream/job2_recommend.py
             - --bootstrap
             - $(KAFKA_BOOTSTRAP)

@@ -15,6 +15,9 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [pods, configmaps, services, persistentvolumeclaims]
+    # Not deletecollection: our namespace account doesn't hold it, so it can't grant it. A
+    # stopping driver then logs "cannot deletecollection" stack traces and leaves its finished
+    # executor pods; they are deleted with the driver's pod, which owns them.
     verbs: [get, list, watch, create, update, patch, delete]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
