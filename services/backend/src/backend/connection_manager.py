@@ -13,18 +13,18 @@ class ConnectionManager:
         await websocket.accept()
         self.connections.add(websocket)
 
-    def subscribe(self, websocket: WebSocket, prix: str):
-        self.subscriptions[websocket] = prix
+    def subscribe(self, websocket: WebSocket, topic: str):
+        self.subscriptions[websocket] = topic
 
     def disconnect(self, websocket: WebSocket):
         self.connections.discard(websocket)
         self.subscriptions.pop(websocket, None)
 
-    async def broadcast(self, message: Any, prix: str):
+    async def broadcast(self, topic: str, message: Any):
         data = json.dumps(message)
 
         for connection in list(self.connections):
-            if self.subscriptions.get(connection) != prix:
+            if self.subscriptions.get(connection) != topic:
                 continue
 
             try:

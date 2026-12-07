@@ -50,9 +50,8 @@ async def websocket_endpoint(websocket: WebSocket):
             message = await websocket.receive_json()
 
             if message.get("type") == "subscribe":
-                prix = message.get("prix")
-                manager.subscribe(websocket, prix)
-                print(f"websocket {websocket} subscribes to {prix}")
+                topic = message.get("topic")
+                manager.subscribe(websocket, topic)
 
     except WebSocketDisconnect:
         pass
@@ -84,5 +83,5 @@ async def sensor_simulator():
             "value": round(random.uniform(18.0, 30.0), 2),
         }
 
-        await manager.broadcast(reading, f"{year}/{prix}")
+        await manager.broadcast(f"{year}/{prix}", reading)
         await asyncio.sleep(1 / 1000)

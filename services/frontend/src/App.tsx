@@ -1,4 +1,5 @@
 import { Header } from "./components/Header";
+import { PrixDashboard } from "./components/PrixDashboard";
 import {
   Empty,
   EmptyDescription,
@@ -26,7 +27,7 @@ function App() {
   return (
     <>
       <Header />
-      {selectedPrix ? <p>{selectedPrix}</p> : <NoSelectedPrix />}
+      {selectedPrix ? <PrixDashboard key={selectedPrix} prix={selectedPrix} /> : <NoSelectedPrix />}
     </>
   );
 }

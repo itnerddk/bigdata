@@ -1,58 +1,56 @@
-import { useEffect } from "react";
-import { useTelemetryStore } from "@/stores/telemetry";
-import type { SensorReading } from "@/types/telemetry";
+import { useEffect, useState } from "react";
 
-export function useTelemetry(url: string) {
+export interface SensorReading {
+  sensorId: string;
+  timestamp: number;
+  value: number;
+}
+
+export function useTelemetry(topic: string) {
+  const [readings, setReadings] = useState<SensorReading[]>([]);
+
   useEffect(() => {
-    const ws = new WebSocket(url);
+    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
 
-    let pending: SensorReading[] = [];
-    let frameId = 0;
-
-    function flush() {
-      if (pending.length > 0) {
-        const batch = pending;
-        pending = [];
-
-        useTelemetryStore.getState().updateReadings(batch);
-      }
-
-      frameId = requestAnimationFrame(flush);
-    }
+    ws.onopen = () => {
+      ws.send(JSON.stringify({ type: "subscribe", topic: topic }));
+    };
 
     ws.onmessage = (event) => {
       try {
-        const reading = JSON.parse(event.data) as SensorReading;
-
+        const reading: unknown = JSON.parse(event.data);
         if (
+          typeof reading === "object" &&
+          reading !== null &&
+          "sensorId" in reading &&
           typeof reading.sensorId === "string" &&
+          "timestamp" in reading &&
           typeof reading.timestamp === "number" &&
+          "value" in reading &&
           typeof reading.value === "number"
         ) {
-          pending.push(reading);
+          const sensorReading: SensorReading = {
+            sensorId: reading.sensorId,
+            timestamp: reading.timestamp,
+            value: reading.value,
+          };
+          setReadings((current) => [
+            ...current.filter((item) => item.sensorId !== sensorReading.sensorId),
+            sensorReading,
+          ]);
         }
       } catch (error) {
         console.error("Invalid telemetry message:", error);
       }
     };
 
-    ws.onopen = () => {
-      console.log("Telemetry connected");
-    };
-
-    ws.onclose = () => {
-      console.log("Telemetry disconnected");
-    };
-
     ws.onerror = (error) => {
       console.error("WebSocket error:", error);
     };
 
-    frameId = requestAnimationFrame(flush);
+    return () => ws.close();
+  }, [topic]);
 
-    return () => {
-      cancelAnimationFrame(frameId);
-      ws.close();
-    };
-  }, [url]);
+  return readings;
 }

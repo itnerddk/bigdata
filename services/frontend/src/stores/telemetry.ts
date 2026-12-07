@@ -25,7 +25,7 @@
 
 import { useEffect } from "react";
 
-export function useTelemetry(url: string, prix: string) {
+export function useTelemetryStore(url: string, prix: string) {
   useEffect(() => {
     const ws = new WebSocket(url);
 
