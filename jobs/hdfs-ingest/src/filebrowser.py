@@ -14,8 +14,8 @@ class HttpFileBrowser:
     def url(self, path):
         return self.base_url + "".join(path)
 
-    def ls(self, *path, exclude_href = ("../", "/"), exclude_html = ("Parent Directory"), exclude = ()) -> Generator[str]:
-        response = requests.get(self.url(path or self.directory))
+    def ls(self, *path, exclude_href = ("../", "/"), exclude_html = ("Parent Directory",), exclude = ()) -> Generator[str]:
+        response = requests.get(self.url(path or self.directory), timeout=60)
         response.raise_for_status()
 
         soup = BeautifulSoup(response.text, "html.parser")
@@ -36,6 +36,6 @@ class HttpFileBrowser:
                 file.write(chunk)
 
     def stream(self, path: tuple, chunk_size: int = 8192):
-        response = requests.get(self.url(path or self.directory), stream=True)
+        response = requests.get(self.url(path or self.directory), stream=True, timeout=60)
         response.raise_for_status()
         return response.iter_content(chunk_size)

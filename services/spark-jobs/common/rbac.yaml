@@ -1,0 +1,33 @@
+# What a Spark driver may do in the namespace: start, watch and delete its executor pods, and
+# the ConfigMap Spark gives them. Executors use the namespace's default account; they don't
+# call the Kubernetes API.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: f1pit-spark
+imagePullSecrets:  # every driver pod pulls the f1pit image from the group registry
+  - name: registry-pull
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: f1pit-spark
+rules:
+  - apiGroups: [""]
+    resources: [pods, configmaps, services, persistentvolumeclaims]
+    # Not deletecollection: our namespace account doesn't hold it, so it can't grant it. A
+    # stopping driver then logs "cannot deletecollection" stack traces and leaves its finished
+    # executor pods; they are deleted with the driver's pod, which owns them.
+    verbs: [get, list, watch, create, update, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: f1pit-spark
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: f1pit-spark
+subjects:
+  - kind: ServiceAccount
+    name: f1pit-spark

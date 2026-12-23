@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pit Wall</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --text: #16191d; --muted: #5f6873; --line: #dde1e6;
+    --box: #c62828; --box-bg: #fdecea; --open: #9a5b00; --open-bg: #fff4e0;
+    --stay: #4a5562; --stay-bg: #eef1f4; --accent: #1f5fbf; --alert-bg: #fff4e0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #101317; --panel: #171b21; --text: #e7eaee; --muted: #9aa4af; --line: #2a3038;
+      --box: #ff6b61; --box-bg: #3a1714; --open: #ffb547; --open-bg: #352610;
+      --stay: #aab4bf; --stay-bg: #222831; --accent: #6ea3ff; --alert-bg: #352610;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 12px 16px;
+           border-bottom: 1px solid var(--line); background: var(--panel); }
+  h1 { font-size: 16px; margin: 0 8px 0 0; }
+  select { font: inherit; padding: 4px 6px; background: var(--panel); color: var(--text);
+           border: 1px solid var(--line); border-radius: 6px; max-width: 100%; }
+  #status { color: var(--muted); font-size: 12px; margin-left: auto; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; padding: 16px; }
+  @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); } }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted);
+       margin: 0; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; }
+  td.num { font-variant-numeric: tabular-nums; text-align: right; }
+  td.reason { white-space: normal; min-width: 220px; color: var(--muted); }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover, tbody tr.selected { background: var(--stay-bg); }
+  tr.changed { animation: flash 1.2s ease-out; }
+  @keyframes flash { from { background: var(--open-bg); } }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+  .BOX_NOW { color: var(--box); background: var(--box-bg); }
+  .WINDOW_OPEN { color: var(--open); background: var(--open-bg); }
+  .STAY_OUT { color: var(--stay); background: var(--stay-bg); }
+  .bar { display: inline-block; width: 60px; height: 6px; background: var(--stay-bg); border-radius: 3px;
+         vertical-align: middle; margin-right: 6px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--accent); }
+  .pending { color: var(--muted); font-size: 11px; }
+  #alerts { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow-y: auto; }
+  #alerts li { padding: 8px 12px; border-bottom: 1px solid var(--line); }
+  #alerts li.new { background: var(--alert-bg); }
+  #alerts time, .muted { color: var(--muted); font-size: 12px; }
+  #banner { display: none; padding: 10px 16px; background: var(--alert-bg); color: var(--open);
+            font-weight: 600; border-bottom: 1px solid var(--line); }
+  #detail { padding: 12px; }
+  #detail svg { width: 100%; height: 90px; display: block; }
+  #history { max-height: 320px; overflow-y: auto; }
+  .empty { padding: 16px 12px; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Pit Wall</h1>
+  <label>Replay <select id="replay"></select></label>
+  <span id="status">connecting…</span>
+</header>
+<div id="banner" role="alert"></div>
+<main>
+  <section>
+    <h2>Field</h2>
+    <div class="scroll">
+      <table>
+        <thead><tr>
+          <th>Car</th><th>Lap</th><th>Advice</th><th>Pit within 3 laps</th><th>Window in</th>
+          <th>Wear s/lap</th><th>vs field</th><th>Rejoin</th><th>Next tyre</th><th>Why</th>
+        </tr></thead>
+        <tbody id="field"></tbody>
+      </table>
+    </div>
+    <div class="empty" id="field-empty">No recommendations yet.</div>
+  </section>
+  <div style="display:grid; gap:16px; align-content:start">
+    <section>
+      <h2>Alerts</h2>
+      <ul id="alerts"></ul>
+    </section>
+    <section>
+      <h2 id="detail-title">Driver</h2>
+      <div id="detail"><div class="muted">Select a car to see its history.</div></div>
+      <div id="history"></div>
+    </section>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const state = { replay: null, latest: new Map(), socket: null, selected: null };
+const fmt = (v, digits = 2) => (v === null || v === undefined) ? "–" : Number(v).toFixed(digits);
+const clock = (ms) => new Date(ms).toISOString().slice(11, 19);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+// Same rule as the database: the newest event wins, and a refinement wins over its first version.
+const newer = (a, b) => !b || a.ts > b.ts || (a.ts === b.ts && a.refined && !b.refined);
+
+function renderField(changed) {
+  const rows = [...state.latest.values()].sort((a, b) => b.lap_number - a.lap_number || a.ts - b.ts);
+  $("field-empty").style.display = rows.length ? "none" : "block";
+  $("field").innerHTML = rows.map((r) => `
+    <tr data-driver="${esc(r.driver)}" class="${r.driver === changed ? "changed" : ""} ${r.driver === state.selected ? "selected" : ""}">
+      <td><b>${esc(r.driver)}</b></td>
+      <td class="num">${r.lap_number}</td>
+      <td><span class="badge ${esc(r.action)}">${esc(r.action.replace("_", " "))}</span>
+          ${r.refined ? "" : '<span class="pending" title="Telemetry not in yet">timing only</span>'}</td>
+      <td><span class="bar"><i style="width:${Math.round(r.pit_prob_k * 100)}%"></i></span>${Math.round(r.pit_prob_k * 100)}%</td>
+      <td class="num">${r.laps_to_window ?? "–"}</td>
+      <td class="num">${fmt(r.degradation_s_per_lap, 3)}</td>
+      <td class="num">${fmt(r.degradation_vs_field, 3)}</td>
+      <td>${r.rejoin_position ? "P" + r.rejoin_position : "–"}
+          <span class="muted">${r.rejoin_car_ahead ? "behind " + esc(r.rejoin_car_ahead) : ""}</span></td>
+      <td>${esc(r.suggested_compound ?? "–")}</td>
+      <td class="reason">${esc(r.reason)}</td>
+    </tr>`).join("");
+}
+
+function addAlert(a, fresh) {
+  const item = document.createElement("li");
+  if (fresh) item.className = "new";
+  item.innerHTML = `<time>${clock(a.ts)}</time> <b>${esc(a.type.replaceAll("_", " "))}</b><br>${esc(a.message)}`
+    + (a.drivers_affected?.length ? `<div class="muted">Cars: ${a.drivers_affected.map(esc).join(", ")}</div>` : "");
+  $("alerts").prepend(item);
+  if (fresh) {
+    $("banner").textContent = `${a.type.replaceAll("_", " ")}: ${a.message}`;
+    $("banner").style.display = "block";
+    clearTimeout(addAlert.timer);
+    addAlert.timer = setTimeout(() => { $("banner").style.display = "none"; }, 15000);
+  }
+}
+
+async function showDriver(driver) {
+  state.selected = driver;
+  renderField();
+  $("detail-title").textContent = `Car ${driver}`;
+  const rows = await (await fetch(`/api/replays/${encodeURIComponent(state.replay)}/drivers/${encodeURIComponent(driver)}`)).json();
+  const laps = rows.filter((r) => r.trigger === "lap").sort((a, b) => a.lap_number - b.lap_number);
+  if (!laps.length) { $("detail").innerHTML = '<div class="muted">No laps yet.</div>'; $("history").innerHTML = ""; return; }
+  const w = 300, h = 90, max = Math.max(...laps.map((r) => r.lap_number)), min = laps[0].lap_number;
+  const x = (lap) => max === min ? 0 : (lap - min) / (max - min) * w;
+  const line = laps.map((r) => `${x(r.lap_number).toFixed(1)},${(h - 4 - r.pit_prob_k * (h - 8)).toFixed(1)}`).join(" ");
+  const boxes = laps.filter((r) => r.action !== "STAY_OUT")
+    .map((r) => `<circle cx="${x(r.lap_number)}" cy="${h - 4 - r.pit_prob_k * (h - 8)}" r="3" fill="var(--${r.action === "BOX_NOW" ? "box" : "open"})"><title>Lap ${r.lap_number}: ${r.action}</title></circle>`).join("");
+  $("detail").innerHTML = `<div class="muted">Pit probability by lap (dots: advice to stop)</div>
+    <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="Pit probability by lap">
+      <polyline points="${line}" fill="none" stroke="var(--accent)" stroke-width="1.5" vector-effect="non-scaling-stroke"/>${boxes}
+    </svg><div class="muted">Laps ${min}–${max}</div>`;
+  $("history").innerHTML = `<table><tbody>${rows.slice(0, 60).map((r) => `<tr>
+      <td class="num">${r.lap_number}</td><td>${esc(r.trigger)}</td>
+      <td><span class="badge ${esc(r.action)}">${esc(r.action.replace("_", " "))}</span></td>
+      <td class="num">${Math.round(r.pit_prob_k * 100)}%</td></tr>`).join("")}</tbody></table>`;
+}
+
+async function openReplay(replayId) {
+  state.replay = replayId;
+  state.latest.clear();
+  $("alerts").innerHTML = "";
+  state.selected = null;
+  if (state.socket) state.socket.close();
+  const scheme = location.protocol === "https:" ? "wss" : "ws";
+  const socket = new WebSocket(`${scheme}://${location.host}/ws/${encodeURIComponent(replayId)}`);
+  state.socket = socket;
+  socket.onopen = () => { $("status").textContent = "live"; };
+  socket.onclose = () => {
+    if (state.socket !== socket) return;
+    $("status").textContent = "disconnected, retrying…";
+    setTimeout(() => state.replay === replayId && openReplay(replayId), 2000);
+  };
+  socket.onmessage = (event) => {
+    const { type, data } = JSON.parse(event.data);
+    if (type === "alert") return addAlert(data, true);
+    if (newer(data, state.latest.get(data.driver))) {
+      state.latest.set(data.driver, data);
+      renderField(data.driver);
+    }
+    if (data.driver === state.selected && data.trigger === "lap") showDriver(data.driver);
+  };
+  // the socket is open first, so nothing is lost between loading the state and going live
+  const snapshot = await (await fetch(`/api/replays/${encodeURIComponent(replayId)}`)).json();
+  for (const r of snapshot.latest) if (newer(r, state.latest.get(r.driver))) state.latest.set(r.driver, r);
+  snapshot.alerts.slice().reverse().forEach((a) => addAlert(a, false));
+  renderField();
+}
+
+async function loadReplays() {
+  const replays = await (await fetch("/api/replays")).json();
+  const current = $("replay").value;
+  $("replay").innerHTML = replays.map((r) =>
+    `<option value="${esc(r.replay_id)}">${esc(r.session_id)} · ${esc(r.replay_id)}</option>`).join("");
+  if (current && replays.some((r) => r.replay_id === current)) $("replay").value = current;
+  if (!state.replay && replays.length) openReplay(replays[0].replay_id);
+  if (!replays.length) $("status").textContent = "no replays yet";
+}
+
+$("replay").onchange = (e) => openReplay(e.target.value);
+$("field").onclick = (e) => { const row = e.target.closest("tr"); if (row) showDriver(row.dataset.driver); };
+loadReplays();
+setInterval(loadReplays, 10000);
+</script>
+</body>
+</html>

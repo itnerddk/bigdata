@@ -1,0 +1,11 @@
+# Backend + dashboard (Architecture.md 4.11). Not HA, as the spec allows.
+FROM python:3.12-slim
+
+WORKDIR /app
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+COPY app.py ./
+COPY static ./static
+USER nobody
+EXPOSE 8000
+ENTRYPOINT ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]

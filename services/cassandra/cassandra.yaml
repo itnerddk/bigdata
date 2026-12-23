@@ -1,0 +1,121 @@
+# Cassandra (Architecture.md 4.8): 3 nodes, keyspace f1 with replication factor 3, reads and
+# writes at QUORUM (2 of 3), so one node can be lost without a failover step.
+#
+# Nodes join one at a time (OrderedReady): Cassandra can't bootstrap two nodes at once.
+# cassandra-0 is the seed, the node a new node first asks for the ring; it is only needed while
+# a node joins.
+apiVersion: v1
+kind: Service
+metadata:
+  name: cassandra
+  labels:
+    app: cassandra
+spec:
+  clusterIP: None  # headless: clients get every node's address and pick their own
+  publishNotReadyAddresses: true  # the seed must be found before it is ready
+  selector:
+    app: cassandra
+  ports:
+    - name: cql
+      port: 9042
+    - name: intra-node
+      port: 7000
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: cassandra
+spec:
+  maxUnavailable: 1  # QUORUM needs 2 of 3
+  selector:
+    matchLabels:
+      app: cassandra
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: cassandra
+  labels:
+    app: cassandra
+spec:
+  serviceName: cassandra
+  replicas: 3
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  selector:
+    matchLabels:
+      app: cassandra
+  template:
+    metadata:
+      labels:
+        app: cassandra
+    spec:
+      enableServiceLinks: false  # k8s would inject CASSANDRA_* variables the image reads as config
+      terminationGracePeriodSeconds: 120
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:  # the cluster has one node
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app: cassandra
+      containers:
+        - name: cassandra
+          image: cassandra:4.1.7
+          env:
+            - name: CASSANDRA_CLUSTER_NAME
+              value: f1
+            - name: CASSANDRA_SEEDS
+              value: cassandra-0.cassandra.bd-gr-01.svc.cluster.local
+            - name: CASSANDRA_DC
+              value: dc1
+            - name: CASSANDRA_RACK
+              value: rack1
+            - name: CASSANDRA_ENDPOINT_SNITCH
+              value: GossipingPropertyFileSnitch
+            - name: MAX_HEAP_SIZE
+              value: 2G
+            - name: HEAP_NEWSIZE
+              value: 400M
+          ports:
+            - name: cql
+              containerPort: 9042
+            - name: intra-node
+              containerPort: 7000
+          # ready = this node accepts CQL; the next node only starts joining after that
+          readinessProbe:
+            exec:
+              command: [sh, -c, "nodetool info | grep -q 'Native Transport active: true'"]
+            initialDelaySeconds: 30
+            periodSeconds: 15
+            timeoutSeconds: 15
+          livenessProbe:
+            tcpSocket:
+              port: intra-node
+            initialDelaySeconds: 120
+            periodSeconds: 30
+          lifecycle:
+            preStop:  # hand off cleanly instead of being treated as a crashed node
+              exec:
+                command: [nodetool, drain]
+          resources:
+            requests:
+              cpu: "1"
+              memory: 4Gi
+            limits:
+              cpu: "2"
+              memory: 4Gi
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/cassandra
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 20Gi

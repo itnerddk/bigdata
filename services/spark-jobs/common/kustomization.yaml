@@ -1,0 +1,23 @@
+# What every Spark driver needs: its account and role, the shared Spark settings, and where
+# the services are. Included by the stream jobs (..) and the batch pipeline (../batch); both
+# generate the same ConfigMap names, because the content is the same.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: bd-gr-01
+
+resources:
+  - rbac.yaml
+
+configMapGenerator:
+  - name: f1pit-endpoints
+    literals:
+      # the image the executors run; keep equal to `images` in ../kustomization.yaml and
+      # ../batch/kustomization.yaml (the drivers' image)
+      - F1PIT_IMAGE=localhost:32500/f1pit:0.1.0
+      - KAFKA_BOOTSTRAP=kafka:9092
+      - SCHEMA_REGISTRY=http://schema-registry:8081
+      - CASSANDRA=cassandra
+      - HDFS=hdfs://namenode:9000
+  - name: spark-defaults
+    files:
+      - spark-defaults.conf

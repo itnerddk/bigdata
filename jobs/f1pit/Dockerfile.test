@@ -1,0 +1,13 @@
+# Tests run in the same image as the jobs: same Spark, Java and Python 3.8 as the cluster
+#   docker build -t f1pit:dev . && docker build -f Dockerfile.test -t f1pit-test:dev .
+#   docker run --rm --hostname box --add-host box:127.0.0.1 -v "$PWD:/src:ro" f1pit-test:dev
+FROM f1pit:dev
+
+USER root
+COPY requirements-dev.txt /tmp/
+RUN pip3 install --no-cache-dir -r /tmp/requirements-dev.txt
+USER spark
+ENV PYTHONPATH=/src:/opt/spark/python:/opt/spark/python/lib/py4j-0.10.9.7-src.zip \
+    PYTHONDONTWRITEBYTECODE=1 HOME=/tmp
+WORKDIR /src
+CMD ["python3", "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests"]

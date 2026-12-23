@@ -1,0 +1,17 @@
+# The batch pipeline (Architecture.md 3.2-3.4): Raw -> Standardized -> Curated -> Models.
+#
+#   kubectl delete job f1-batch --ignore-not-found && kubectl apply -k services/spark-jobs/batch
+#
+# Needs the races in HDFS at /races (jobs/hdfs-ingest/spec.yaml).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: bd-gr-01
+
+resources:
+  - ../common
+  - batch.yaml
+
+images:  # keep equal to F1PIT_IMAGE in ../common/kustomization.yaml
+  - name: f1pit
+    newName: localhost:32500/f1pit
+    newTag: "0.1.0"

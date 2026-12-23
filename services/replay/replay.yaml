@@ -1,0 +1,51 @@
+# One replay of one race: live source emulator | Ingest -> f1.ingest (Architecture.md 4.1).
+# Not HA, by design (the spec doesn't require it for ingest). Started by replay.sh, which copies
+# the race folder into the pod (the races in HDFS have no telemetry) and then signals READY.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: f1-replay
+  labels:
+    app: f1-replay
+spec:
+  backoffLimit: 0  # a rerun would replay the race again, under a new replay id
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app: f1-replay
+    spec:
+      restartPolicy: Never
+      enableServiceLinks: false
+      imagePullSecrets:
+        - name: registry-pull
+      containers:
+        - name: replay
+          image: localhost:32500/f1pit-source:0.1.0
+          command: [sh, -c]
+          args:
+            - |
+              set -eu
+              echo "waiting for the race folder"
+              until [ -f /race/READY ]; do sleep 1; done
+              python -m f1pit.emulator /race/r --speed "$SPEED" $EMULATOR_ARGS \
+                | python -m f1pit.ingest --bootstrap kafka:9092
+          env:
+            - name: SPEED
+              value: "10"  # replay.sh sets it
+            - name: EMULATOR_ARGS
+              value: --from-race-start
+          resources:
+            requests:
+              cpu: 500m
+              memory: 512Mi
+            limits:
+              cpu: "2"
+              memory: 1Gi
+          volumeMounts:
+            - name: race
+              mountPath: /race
+      volumes:
+        - name: race
+          emptyDir:
+            sizeLimit: 2Gi

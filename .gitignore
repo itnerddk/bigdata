@@ -1,0 +1,13 @@
+# Cluster credentials (service-account kubeconfig for the course cluster)
+*kubeconfig*.yaml
+*kubeconfig*.yml
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
