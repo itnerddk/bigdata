@@ -10,6 +10,7 @@ export function useTelemetry(topic: string) {
   const [readings, setReadings] = useState<SensorReading[]>([]);
 
   useEffect(() => {
+    setReadings([]);
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
     const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
 
@@ -35,10 +36,7 @@ export function useTelemetry(topic: string) {
             timestamp: reading.timestamp,
             value: reading.value,
           };
-          setReadings((current) => [
-            ...current.filter((item) => item.sensorId !== sensorReading.sensorId),
-            sensorReading,
-          ]);
+          setReadings((current) => [...current, sensorReading].slice(-300));
         }
       } catch (error) {
         console.error("Invalid telemetry message:", error);

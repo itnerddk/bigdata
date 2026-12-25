@@ -5,7 +5,7 @@ interface PrixesState {
   selected: string | undefined;
 
   fetch: () => Promise<void>;
-  select: (string) => void;
+  select: (prix: string) => void;
 }
 
 export const usePrixesStore = create<PrixesState>((set) => ({
@@ -17,5 +17,5 @@ export const usePrixesStore = create<PrixesState>((set) => ({
     set({ prixes: await response.json() });
   },
 
-  select: (prix: string) => set((state) => ({ selected: prix })),
+  select: (prix: string) => set({ selected: prix }),
 }));
